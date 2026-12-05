@@ -1,6 +1,7 @@
 import { pushPath, isString, callbackApiOf } from './utils.js';
 import baseLogger from './logger.js';
 import EventEmitter from './EventEmitter.js';
+import { createLanguagePackCache } from './LanguagePackCache.js';
 
 // A failed load stays in the state, so it is not read again until a reload. Languages and namespaces can
 // come from requests (a server's language detection, i18next-http-middleware's getResourcesHandler), so
@@ -35,6 +36,7 @@ class Connector extends EventEmitter {
     this.state = {};
     this.failed = new Set();
     this.queue = [];
+    this.languagePackCache = createLanguagePackCache(options);
 
     this.backend?.init?.(services, options.backend, options);
     this.callbackApi = callbackApiOf(this.backend);
@@ -61,6 +63,17 @@ class Connector extends EventEmitter {
 
       namespaces.forEach((ns) => {
         const name = `${lng}|${ns}`;
+
+        // Hydrate the first requested bundles from local storage before deciding
+        // whether a backend read is needed. reload explicitly bypasses this.
+        if (!options.reload && !this.store.hasResourceBundle(lng, ns)) {
+          const cached = this.languagePackCache?.read(lng, ns);
+          if (cached !== undefined) {
+            this.store.addResourceBundle(lng, ns, cached, undefined, undefined, {
+              skipCopy: true,
+            });
+          }
+        }
 
         if (!options.reload && this.store.hasResourceBundle(lng, ns)) {
           this.state[name] = 2; // loaded
@@ -240,7 +253,7 @@ class Connector extends EventEmitter {
     }
 
     toLoad.toLoad.forEach((name) => {
-      this.loadOne(name);
+      this.loadOne(name, '', options);
     });
   }
 
@@ -252,17 +265,61 @@ class Connector extends EventEmitter {
     this.prepareLoading(languages, namespaces, { reload: true }, callback);
   }
 
-  loadOne(name, prefix = '') {
+  loadOne(name, prefix = '', options = {}) {
     const s = name.split('|');
     const lng = s[0];
     const ns = s[1];
 
-    this.read(lng, ns, 'read', undefined, undefined, (err, data) => {
-      if (err) this.logger.warn(`${prefix}loading namespace ${ns} for language ${lng} failed`, err);
-      if (!err && data)
-        this.logger.log(`${prefix}loaded namespace ${ns} for language ${lng}`, data);
+    const readFromBackend = () => {
+      const heartbeat =
+        cache && !options.reload
+          ? setInterval(
+              () => cache.refreshLock(lng, ns),
+              Math.max(250, Math.floor((cache.options.lockTimeout || 5000) / 3)),
+            )
+          : undefined;
+      heartbeat?.unref?.();
 
-      this.loaded(name, err, data);
+      this.read(lng, ns, 'read', undefined, undefined, (err, data) => {
+        clearInterval(heartbeat);
+        if (err)
+          this.logger.warn(`${prefix}loading namespace ${ns} for language ${lng} failed`, err);
+        if (!err && data) {
+          this.logger.log(`${prefix}loaded namespace ${ns} for language ${lng}`, data);
+          this.languagePackCache?.save(lng, ns, data);
+        }
+        this.languagePackCache?.releaseLock(lng, ns);
+
+        this.loaded(name, err, data);
+      });
+    };
+
+    const cache = this.languagePackCache;
+    if (!cache || options.reload) {
+      readFromBackend();
+      return;
+    }
+
+    const cached = cache.read(lng, ns);
+    if (cached !== undefined) {
+      cache.releaseLock(lng, ns);
+      this.loaded(name, null, cached);
+      return;
+    }
+
+    if (cache.acquireLock(lng, ns)) {
+      readFromBackend();
+      return;
+    }
+
+    // Another tab is already reading the same bundle. Wait for it to write the
+    // cache entry; if it fails, take over the read instead of duplicating it.
+    cache.waitFor(lng, ns).then((data) => {
+      if (data !== undefined) {
+        this.loaded(name, null, data);
+      } else {
+        this.loadOne(name, prefix, options);
+      }
     });
   }
 

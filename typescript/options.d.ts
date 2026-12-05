@@ -465,6 +465,66 @@ export interface Resource {
   [language: string]: ResourceLanguage;
 }
 
+export interface LanguagePackCacheStorage {
+  getItem(key: string): string | null | undefined;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+  key?(index: number): string | null;
+  readonly length?: number;
+}
+
+export interface LanguagePackCacheOptions {
+  /**
+   * Enables the built-in cache. The cache is enabled automatically when a `localStorage` is available.
+   * @default true
+   */
+  enabled?: boolean;
+  /**
+   * Storage implementation. Defaults to `window.localStorage` or `globalThis.localStorage`.
+   */
+  store?: LanguagePackCacheStorage;
+  /** Alias for `store`. */
+  storage?: LanguagePackCacheStorage;
+  /**
+   * Prefix for cache and lock entries.
+   * @default 'i18next_language_pack_'
+   */
+  prefix?: string;
+  /**
+   * How long a cached bundle may be used, in milliseconds. `0` disables expiry.
+   * @default 604800000 (7 days)
+   */
+  expirationTime?: number;
+  /**
+   * Language pack version. A cached bundle from another version is ignored and removed.
+   */
+  version?: unknown;
+  /** Alias for `version`. */
+  defaultVersion?: unknown;
+  /** Per-language versions, or per-language/per-namespace versions. */
+  versions?: Record<string, unknown | Record<string, unknown>>;
+  /** Returns the current version for a language and namespace. */
+  getVersion?(lng: string, ns: string): unknown;
+  /**
+   * Ignore cached bundles and fetch fresh data from the backend. Fresh data is written back.
+   * `reloadResources()` does this for one refresh regardless of this option.
+   * @default false
+   */
+  forceRefresh?: boolean;
+  /** Optional validation callback for cached data. Returning `false` treats the entry as corrupt. */
+  validate?(data: ResourceKey, entry: unknown): boolean | undefined;
+  /**
+   * How long a tab may hold the cross-tab read lock, in milliseconds.
+   * @default 5000
+   */
+  lockTimeout?: number;
+  /**
+   * How often a waiting tab checks for the cached result, in milliseconds.
+   * @default 50
+   */
+  pollInterval?: number;
+}
+
 export interface InitOptions<T = object> extends PluginOptions<T> {
   /**
    * Logs info level to console output. Helps finding issues with loading not working.
@@ -523,6 +583,13 @@ export interface InitOptions<T = object> extends PluginOptions<T> {
    * @default false
    */
   preload?: false | readonly string[];
+
+  /**
+   * Built-in persistent cache for backend language packs. Cached bundles hydrate the store before
+   * the backend is asked, reads for the same language and namespace are coordinated across tabs,
+   * and successful backend reads are written back. Automatically enabled when `localStorage` exists.
+   */
+  languagePackCache?: false | true | LanguagePackCacheOptions;
 
   /**
    * Language will be lowercased eg. en-US --> en-us

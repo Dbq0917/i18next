@@ -6,6 +6,7 @@ import type {
   FormatFunction,
   InitOptions,
   InterpolationOptions,
+  LanguagePackCacheOptions,
   Namespace,
   Resource,
   ResourceKey,
@@ -77,6 +78,8 @@ export interface Services {
   logger: any;
   pluralResolver: any;
   resourceStore: ResourceStore;
+  /** Built-in persistent cache for backend language packs, when a storage is available. */
+  languagePackCache?: LanguagePackCache;
   formatter?: Formatter;
   /** Calls bound to the i18next instance, for plugins */
   utils?: {
@@ -84,6 +87,20 @@ export interface Services {
     /** Reloads resources through the backend, as `i18next.reloadResources()` (since v26.7.0) */
     reloadResources: i18n['reloadResources'];
   };
+}
+
+export class LanguagePackCache {
+  constructor(options?: LanguagePackCacheOptions);
+  readonly enabled: boolean;
+  readonly options: LanguagePackCacheOptions;
+  getVersion(lng: string, ns: string): unknown;
+  read(lng: string, ns: string, options?: { forceRefresh?: boolean }): ResourceLanguage | undefined;
+  save(lng: string, ns: string, data: ResourceLanguage): boolean;
+  clear(lng?: string, ns?: string): void;
+  acquireLock(lng: string, ns: string): boolean;
+  releaseLock(lng: string, ns: string): void;
+  refreshLock(lng: string, ns: string): boolean;
+  waitFor(lng: string, ns: string): Promise<ResourceLanguage | undefined>;
 }
 
 export type ModuleType =
@@ -348,6 +365,9 @@ export interface i18n extends CustomInstanceExtensions {
    * Internal container for all used plugins and implementation details like languageUtils, pluralResolvers, etc.
    */
   services: Services;
+
+  /** The built-in language pack cache class, also available for CommonJS builds. */
+  LanguagePackCache: typeof LanguagePackCache;
 
   /**
    * Internal container for translation resources

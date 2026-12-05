@@ -189,6 +189,7 @@ class I18n extends EventEmitter {
         s,
         this.options,
       );
+      s.languagePackCache = s.backendConnector.languagePackCache;
       // pipe events from backendConnector
       s.backendConnector.on('*', (event, ...args) => {
         this.emit(event, ...args);

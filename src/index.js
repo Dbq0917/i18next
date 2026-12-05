@@ -1,7 +1,11 @@
 import i18next from './i18next.js';
+import LanguagePackCache from './LanguagePackCache.js';
+
+i18next.LanguagePackCache = LanguagePackCache;
 
 export { default as keyFromSelector } from './selector.js';
 export { isSafeLanguageCode } from './utils.js';
+export { LanguagePackCache };
 
 export default i18next;
 
