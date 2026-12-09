@@ -1,10 +1,14 @@
 import baseLogger from './logger.js';
 import EventEmitter from './EventEmitter.js';
-import { copy as utilsCopy, looksLikeObjectPath, isString } from './utils.js';
+import { copy as utilsCopy, looksLikeObjectPath, isString, parseNumericString } from './utils.js';
 import keysFromSelector from './selector.js';
 
 // 0n too: a BigInt count looks up the _zero form as 0 does
 const isZeroCount = (count) => count === 0 || (typeof count === 'bigint' && !count);
+
+// Intl.PluralRules needs a number (or a BigInt converted by PluralResolver): a count
+// that is written as text is read with the separators of the current language.
+const getPluralCount = (count, lng) => (isString(count) ? parseNumericString(count, lng) : count);
 
 const shouldHandleAsObject = (res) =>
   !isString(res) && typeof res !== 'boolean' && typeof res !== 'number';
@@ -176,16 +180,19 @@ class Translator extends EventEmitter {
 
     // object
     const handleAsObjectInI18nFormat = !this.i18nFormat || this.i18nFormat.handleAsObject;
-    const needsPluralHandling = opt.count !== undefined && !isString(opt.count);
+    const countForPlural = opt.count === undefined ? undefined : getPluralCount(opt.count, lng);
+    const needsPluralHandling =
+      opt.count !== undefined && (!isString(opt.count) || countForPlural !== undefined);
     const hasDefaultValue = Translator.hasDefaultValue(opt);
     const defaultValueSuffix = needsPluralHandling
-      ? this.pluralResolver.getSuffix(lng, opt.count, opt)
+      ? this.pluralResolver.getSuffix(lng, countForPlural, opt)
       : '';
     const defaultValueSuffixOrdinalFallback =
       opt.ordinal && needsPluralHandling
-        ? this.pluralResolver.getSuffix(lng, opt.count, { ordinal: false })
+        ? this.pluralResolver.getSuffix(lng, countForPlural, { ordinal: false })
         : '';
-    const needsZeroSuffixLookup = needsPluralHandling && !opt.ordinal && isZeroCount(opt.count);
+    const needsZeroSuffixLookup =
+      needsPluralHandling && !opt.ordinal && isZeroCount(countForPlural);
     const sep = this.options.pluralSeparator;
     // like the lookup: the plain default value first, then the "other" form
     const otherDefaultValue =
@@ -298,7 +305,7 @@ class Translator extends EventEmitter {
           lng,
           namespace,
           needsPluralHandling && !updateMissing
-            ? `${key}${this.pluralResolver.getSuffix(lng, opt.count, opt)}`
+            ? `${key}${this.pluralResolver.getSuffix(lng, countForPlural, opt)}`
             : key,
           updateMissing ? defaultValue : res,
         );
@@ -523,8 +530,12 @@ class Translator extends EventEmitter {
       let namespaces = extracted.namespaces;
       if (this.options.fallbackNS) namespaces = namespaces.concat(this.options.fallbackNS);
 
-      const needsPluralHandling = opt.count !== undefined && !isString(opt.count);
-      const needsZeroSuffixLookup = needsPluralHandling && !opt.ordinal && isZeroCount(opt.count);
+      const countForPlural =
+        opt.count === undefined ? undefined : getPluralCount(opt.count, opt.lng || this.language);
+      const needsPluralHandling =
+        opt.count !== undefined && (!isString(opt.count) || countForPlural !== undefined);
+      const needsZeroSuffixLookup =
+        needsPluralHandling && !opt.ordinal && isZeroCount(countForPlural);
       const needsContextHandling =
         opt.context !== undefined &&
         (isString(opt.context) || typeof opt.context === 'number') &&
@@ -563,7 +574,7 @@ class Translator extends EventEmitter {
           } else {
             let pluralSuffix;
             if (needsPluralHandling)
-              pluralSuffix = this.pluralResolver.getSuffix(code, opt.count, opt);
+              pluralSuffix = this.pluralResolver.getSuffix(code, countForPlural, opt);
             const zeroSuffix = `${this.options.pluralSeparator}zero`;
             const ordinalPrefix = `${this.options.pluralSeparator}ordinal${this.options.pluralSeparator}`;
             // get key for plural if needed

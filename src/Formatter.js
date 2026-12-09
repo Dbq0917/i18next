@@ -1,5 +1,5 @@
 import baseLogger from './logger.js';
-import { getCleanedCode } from './utils.js';
+import { getCleanedCode, parseNumericString } from './utils.js';
 
 const hasUnclosedParen = (str) => {
   let depth = 0;
@@ -97,6 +97,28 @@ const createCachedFormatter = (fn) => {
 
 const createNonCachedFormatter = (fn) => (v, l, o) => fn(getCleanedCode(l), o)(v);
 
+const formatNumberValue = (formatter, value, lng) => {
+  if (typeof value === 'number') {
+    return Number.isNaN(value) ? value : formatter.format(value);
+  }
+  if (typeof value === 'bigint') return formatter.format(value);
+  if (typeof value === 'string') {
+    const parsed = parseNumericString(value, lng);
+    return parsed === undefined ? value : formatter.format(parsed);
+  }
+  if (value && typeof value === 'object') {
+    const primitive = value.valueOf();
+    if (
+      typeof primitive === 'number' ||
+      typeof primitive === 'bigint' ||
+      typeof primitive === 'string'
+    ) {
+      return formatNumberValue(formatter, primitive, lng);
+    }
+  }
+  return value;
+};
+
 class Formatter {
   constructor(options = {}) {
     this.logger = baseLogger.create('formatter');
@@ -112,11 +134,11 @@ class Formatter {
     this.formats = {
       number: cf((lng, opt) => {
         const formatter = new Intl.NumberFormat(lng, { ...opt });
-        return (val) => formatter.format(val);
+        return (val) => formatNumberValue(formatter, val, lng);
       }),
       currency: cf((lng, opt) => {
         const formatter = new Intl.NumberFormat(lng, { ...opt, style: 'currency' });
-        return (val) => formatter.format(val);
+        return (val) => formatNumberValue(formatter, val, lng);
       }),
       datetime: cf((lng, opt) => {
         const formatter = new Intl.DateTimeFormat(lng, { ...opt });

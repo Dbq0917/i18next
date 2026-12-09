@@ -1,5 +1,5 @@
 import baseLogger from './logger.js';
-import { getCleanedCode } from './utils.js'
+import { getCleanedCode, parseNumericString } from './utils.js'
 
 const suffixesOrder = {
   zero: 0,
@@ -86,8 +86,14 @@ class PluralResolver {
     const rule = this.getRule(code, options);
 
     if (rule) {
-      // Intl.PluralRules takes a number only: a BigInt count (e.g. a COUNT(*) from a database driver) threw
-      const n = typeof count === 'bigint' ? Number(count) : count;
+      // Intl.PluralRules takes a number only: a BigInt count (e.g. a COUNT(*) from a database
+      // driver) threw, and a number written as text has to be read first (`'2'` was `other`).
+      let n = count;
+      if (typeof count === 'bigint') n = Number(count);
+      else if (typeof count === 'string') {
+        const parsed = parseNumericString(count, code);
+        if (parsed !== undefined) n = typeof parsed === 'bigint' ? Number(parsed) : parsed;
+      }
       return `${this.options.prepend}${options.ordinal ? `ordinal${this.options.prepend}` : ''}${rule.select(n)}`;
     }
 

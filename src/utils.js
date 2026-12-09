@@ -274,3 +274,208 @@ export const deepFind = (obj, path, keySeparator = '.') => {
 };
 
 export const getCleanedCode = (code) => code?.replace(/_/g, '-');
+
+const numberSeparatorCache = new Map();
+const numberSeparatorCacheLimit = 1000;
+
+const nonLatinDigits = {
+  '٠': '0',
+  '١': '1',
+  '٢': '2',
+  '٣': '3',
+  '٤': '4',
+  '٥': '5',
+  '٦': '6',
+  '٧': '7',
+  '٨': '8',
+  '٩': '9',
+  '۰': '0',
+  '۱': '1',
+  '۲': '2',
+  '۳': '3',
+  '۴': '4',
+  '۵': '5',
+  '۶': '6',
+  '۷': '7',
+  '۸': '8',
+  '۹': '9',
+  '０': '0',
+  '１': '1',
+  '２': '2',
+  '３': '3',
+  '４': '4',
+  '５': '5',
+  '６': '6',
+  '７': '7',
+  '８': '8',
+  '９': '9',
+};
+
+const normalizedDigit = (char) => (char >= '0' && char <= '9' ? char : nonLatinDigits[char]);
+
+const isNumberGroupingCharacter = (char, group) =>
+  char === group ||
+  char === ' ' ||
+  char === '\u00a0' ||
+  char === '\u2007' ||
+  char === '\u2009' ||
+  char === '\u202f' ||
+  char === '\u205f' ||
+  char === "'" ||
+  char === '’';
+
+const getNumberSeparators = (lng) => {
+  const cleanedCode = getCleanedCode(lng);
+  let separators = numberSeparatorCache.get(cleanedCode);
+  if (separators) return separators;
+
+  let decimal = '.';
+  let group = ',';
+  try {
+    const parts = new Intl.NumberFormat(cleanedCode, { useGrouping: true }).formatToParts(
+      1234567.89,
+    );
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i].type === 'decimal') decimal = parts[i].value;
+      if (parts[i].type === 'group') group = parts[i].value;
+    }
+  } catch {
+    // an unsupported locale is handled by the formatter itself
+  }
+
+  separators = { decimal, group };
+  if (numberSeparatorCache.size >= numberSeparatorCacheLimit) {
+    numberSeparatorCache.delete(numberSeparatorCache.keys().next().value);
+  }
+  numberSeparatorCache.set(cleanedCode, separators);
+  return separators;
+};
+
+const normalizeNumberWithLocaleSeparators = (value, decimal, group) => {
+  let normalized = '';
+  let foundDecimal = false;
+
+  for (let i = 0; i < value.length; i++) {
+    const char = value[i];
+    const digit = normalizedDigit(char);
+    if (digit !== undefined) {
+      normalized += digit;
+    } else if (char === decimal) {
+      if (foundDecimal) return undefined;
+      foundDecimal = true;
+      normalized += '.';
+    } else if (!isNumberGroupingCharacter(char, group)) {
+      return undefined;
+    }
+  }
+
+  return normalized && normalized !== '.' ? normalized : undefined;
+};
+
+const normalizeNumberWithAnySeparators = (value, group) => {
+  const lastDot = value.lastIndexOf('.');
+  const lastComma = value.lastIndexOf(',');
+  let decimal;
+  if (lastDot !== -1 && lastComma !== -1) decimal = lastDot > lastComma ? '.' : ',';
+  else if (lastDot !== -1) decimal = '.';
+  else if (lastComma !== -1) decimal = ',';
+  else return undefined;
+  if (value.split(decimal).length !== 2) return undefined;
+
+  let normalized = '';
+  let foundDecimal = false;
+  for (let i = 0; i < value.length; i++) {
+    const char = value[i];
+    const digit = normalizedDigit(char);
+    if (digit !== undefined) {
+      normalized += digit;
+    } else if (char === decimal) {
+      if (foundDecimal) return undefined;
+      foundDecimal = true;
+      normalized += '.';
+    } else if (char === '.' || char === ',' || isNumberGroupingCharacter(char, group)) {
+      continue;
+    } else {
+      return undefined;
+    }
+  }
+
+  return normalized && normalized !== '.' ? normalized : undefined;
+};
+
+const groupingSeparatorLooksLikeDecimal = (value, decimal, group) => {
+  if (decimal === group) return false;
+  const otherSeparator = decimal === '.' ? ',' : decimal === ',' ? '.' : undefined;
+  if (!otherSeparator || otherSeparator !== group || value.includes(decimal)) return false;
+  if (value.split(otherSeparator).length !== 2) return false;
+  const fraction = value.slice(value.lastIndexOf(otherSeparator) + 1);
+  return fraction.length > 0 && fraction.length !== 3;
+};
+
+const integerFromString = (value) => {
+  const number = Number(value);
+  if (Number.isSafeInteger(number)) return number;
+  try {
+    return BigInt(value);
+  } catch {
+    return undefined;
+  }
+};
+
+const numberFromNormalized = (value, negative) => {
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(value)) return undefined;
+  const signed = negative ? `-${value}` : value;
+
+  if (signed.includes('.')) {
+    const [integer, fraction] = signed.split('.');
+    if (/^0*$/.test(fraction)) {
+      return integerFromString(integer || '0');
+    }
+    const number = Number(signed);
+    return Number.isNaN(number) ? undefined : number;
+  }
+
+  return integerFromString(signed);
+};
+
+/**
+ * Reads a number written as text with the separators of the current language.
+ * Returns a number, a BigInt for an integer beyond Number.MAX_SAFE_INTEGER, or
+ * undefined when the text is empty or not a number (the caller keeps it as it is).
+ */
+export const parseNumericString = (value, lng) => {
+  if (!isString(value)) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+
+  let unsigned = trimmed;
+  let negative = false;
+  if (unsigned[0] === '+' || unsigned[0] === '-' || unsigned[0] === '−') {
+    negative = unsigned[0] === '-' || unsigned[0] === '−';
+    unsigned = unsigned.slice(1);
+  }
+  if (!unsigned) return undefined;
+
+  const { decimal, group } = getNumberSeparators(lng);
+  const hasDotAndComma = unsigned.includes('.') && unsigned.includes(',');
+  let normalized;
+  if (hasDotAndComma) {
+    normalized = normalizeNumberWithAnySeparators(unsigned, group);
+  } else if (groupingSeparatorLooksLikeDecimal(unsigned, decimal, group)) {
+    normalized = normalizeNumberWithAnySeparators(unsigned, group);
+  } else {
+    normalized = normalizeNumberWithLocaleSeparators(unsigned, decimal, group);
+    if (normalized === undefined) {
+      normalized = normalizeNumberWithAnySeparators(unsigned, group);
+    }
+  }
+  if (normalized !== undefined) {
+    const parsed = numberFromNormalized(normalized, negative);
+    if (parsed !== undefined) return parsed;
+  }
+
+  // Keep the accepted forms of a plain JS number (e.g. `1e3`, `0x10`), not a
+  // locale-formatted text where a separator was not understood above.
+  const number = Number(trimmed);
+  return Number.isNaN(number) ? undefined : number;
+};
