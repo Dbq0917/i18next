@@ -7,6 +7,7 @@ import PluralResolver from './PluralResolver.js';
 import Interpolator from './Interpolator.js';
 import Formatter from './Formatter.js';
 import BackendConnector from './BackendConnector.js';
+import ResourceValidator from './ResourceValidator.js';
 import { get as getDefaults, transformOptions } from './defaults.js';
 import { defer, isString, callbackApiOf, isSafeLanguageCode } from './utils.js';
 import keysFromSelector from './selector.js';
@@ -215,6 +216,18 @@ class I18n extends EventEmitter {
         this.emit(event, ...args);
       });
 
+      // optional build-time style checks over the loaded resources (placeholder parity, missing
+      // translations). Off unless options.validation is set, so existing apps pay nothing for it.
+      if (this.options.validation) {
+        s.resourceValidator = new ResourceValidator(this.options, logger);
+        // backend bundles land after init(); re-validate once a load settles so newly fetched
+        // languages are covered without the caller having to remember validateResources()
+        if (!this._validationLoadedHandler) {
+          this._validationLoadedHandler = () => this.runResourceValidation();
+          this.on('loaded', this._validationLoadedHandler);
+        }
+      }
+
       this.modules.external.forEach(m => {
         if (m.init) m.init(this);
       });
@@ -263,6 +276,24 @@ class I18n extends EventEmitter {
         this.isInitialized = true;
         if (!this.options.isClone) this.logger.log('initialized', this.options);
         this.emit('initialized', this.options);
+
+        let validationError = null;
+        try {
+          this.runResourceValidation();
+        } catch (error) {
+          validationError = error;
+        }
+        if (validationError) {
+          // opt-in `onError: 'throw'`: give promise and callback callers a rejection they can fail CI on,
+          // instead of an uncaught exception out of the async init timer
+          deferred.reject(validationError);
+          // callback-style callers never hold the returned promise; attach a no-op handler so the
+          // deliberate rejection does not surface as an unhandled rejection while still rejecting
+          // for callers that await init() (their handler runs alongside this one)
+          deferred.catch(noop);
+          callback(validationError, t);
+          return;
+        }
 
         deferred.resolve(t); // not rejecting on err (as err is only a loading translation failed warning)
         callback(err, t);
@@ -345,6 +376,42 @@ class I18n extends EventEmitter {
       callback(err);
     });
     return deferred;
+  }
+
+  // Run the configured resource checks against the current store and return the full report.
+  // Pass options to override the `validation` settings from init() for a single run.
+  validateResources(options) {
+    if (!this.services.resourceValidator) {
+      this.services.resourceValidator = new ResourceValidator(this.options, this.logger);
+    }
+    const validationOptions = { ...this.options.validation, ...options };
+    return this.services.resourceValidator.validate(this.store.data, validationOptions);
+  }
+
+  // Shared by the init() finish path and post-backend loads: emit findings and, when asked, fail
+  // hard so a placeholder/missing-translation defect blocks the release instead of reaching the UI.
+  runResourceValidation() {
+    const validation = this.options.validation;
+    if (!validation || this.options.isClone) return null;
+    const report = this.validateResources();
+    this.lastValidationReport = report;
+    this.emit('validation', report);
+    if (!report.ok && validation.onError === 'throw') {
+      const first = report.issues[0];
+      const error = new Error(
+        `i18next resource validation failed with ${report.summary.total} issue(s); ` +
+          `first: ${first.message}`,
+      );
+      error.validationReport = report;
+      throw error;
+    }
+    if (!report.ok) {
+      this.logger.warn(
+        `resource validation found ${report.summary.total} issue(s) across ` +
+          `${report.languages.length} language(s); see the 'validation' event or i18next.validateResources()`,
+      );
+    }
+    return report;
   }
 
   use(module) {

@@ -74,6 +74,13 @@ export const get = () => ({
     maxReplaces: 1000, // max replaces to prevent endless loop
     skipOnVariables: true,
   },
+  // Opt-in resource validation. Falsy keeps validation (and its traversal cost) entirely off.
+  // - checks: which validations run ('placeholders', 'missingKeys', 'extraKeys')
+  // - referenceLanguage: the language every other language is compared against (defaults to the
+  //   first loaded language except 'cimode')
+  // - onError: 'log' (default) emits a warning + the 'validation' event; 'throw' rejects init()
+  // - ignoreBranches: fn(key) => true skips a key (URLs are skipped by default)
+  validation: false,
   cacheInBuiltFormats: true,
 });
 

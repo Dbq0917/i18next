@@ -10,8 +10,10 @@ import type {
   Resource,
   ResourceKey,
   ResourceLanguage,
+  ResourceValidationReport,
   TOptions,
   TypeOptions,
+  ValidationOptions,
 } from './typescript/options.js';
 import type {
   KeyPrefix,
@@ -32,6 +34,26 @@ export interface Interpolator {
   resetRegExp(): undefined;
   interpolate(str: string, data: object, lng: string, options: InterpolationOptions): string;
   nest(str: string, fc: (...args: any[]) => any, options: InterpolationOptions): string;
+}
+
+export class ResourceValidator {
+  constructor(options?: InitOptions, logger?: unknown);
+
+  public options: InitOptions;
+
+  init(options?: InitOptions): undefined;
+
+  /** The ordered, de-duplicated interpolation variable names a translation string expects. */
+  extractPlaceholders(str: string): string[];
+
+  /** Flatten one (language, namespace) bundle into a map of dotted full keys to strings. */
+  flattenBundle(bundle: ResourceKey): Map<string, string>;
+
+  /** Run every configured check over a ResourceStore-shaped `{ [lng]: { [ns]: bundle } }` object. */
+  validate(
+    data: Resource | undefined | null,
+    options?: ValidationOptions,
+  ): ResourceValidationReport;
 }
 
 export class ResourceStore {
@@ -77,6 +99,8 @@ export interface Services {
   logger: any;
   pluralResolver: any;
   resourceStore: ResourceStore;
+  /** Present once `validation` is enabled (or after a first `validateResources()` call). */
+  resourceValidator?: ResourceValidator;
   formatter?: Formatter;
   /** Calls bound to the i18next instance, for plugins */
   utils?: {
@@ -485,6 +509,16 @@ export interface i18n extends CustomInstanceExtensions {
   reloadResources(lngs: null, ns: string | readonly string[], callback?: () => void): Promise<void>;
 
   /**
+   * Runs the configured resource checks against the current store and returns the full report.
+   * Works even when `validation` was not enabled at init. Per-call options override the ones
+   * passed to `init()`. Emits no event when called directly (the init/loaded flow does).
+   */
+  validateResources(options?: ValidationOptions): ResourceValidationReport;
+
+  /** The report produced by the most recent automatic validation (init or a backend `loaded`). */
+  lastValidationReport?: ResourceValidationReport;
+
+  /**
    * Changes the default namespace.
    */
   setDefaultNamespace(ns: string | readonly string[]): void;
@@ -543,6 +577,12 @@ export interface i18n extends CustomInstanceExtensions {
     event: 'loaded',
     callback: (loaded: { [language: string]: { [namespace: string]: boolean } }) => void,
   ): this;
+
+  /**
+   * Gets fired after init and each backend `loaded` when `validation` is enabled, with the
+   * full validation report.
+   */
+  on(event: 'validation', callback: (report: ResourceValidationReport) => void): this;
 
   /**
    * Gets fired if loading resources failed.

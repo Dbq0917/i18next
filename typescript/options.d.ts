@@ -465,6 +465,64 @@ export interface Resource {
   [language: string]: ResourceLanguage;
 }
 
+/** The checks a {@link ResourceValidationReport} can run. */
+export type ResourceValidationCheck = 'placeholders' | 'missingKeys' | 'extraKeys';
+
+/** Options for the opt-in resource validation (`init({ validation })`). */
+export interface ValidationOptions {
+  /**
+   * Which checks to run.
+   * @default ['placeholders', 'missingKeys', 'extraKeys']
+   */
+  checks?: readonly ResourceValidationCheck[];
+  /**
+   * The language every other language is compared against. Defaults to the first loaded
+   * language except `cimode`.
+   */
+  referenceLanguage?: string;
+  /**
+   * `log` emits a warning and the `validation` event; `throw` rejects `init()` with an error
+   * carrying the report, suitable for blocking a release in CI.
+   * @default 'log'
+   */
+  onError?: 'log' | 'throw';
+  /** Return `true` to skip a (dotted, full) key, e.g. branches holding only URLs. */
+  ignoreBranches?: (key: string) => boolean;
+}
+
+/** A single finding of a {@link ResourceValidationReport}. */
+export interface ResourceValidationIssue {
+  type: 'placeholderMismatch' | 'missingKey' | 'extraKey';
+  language: string;
+  namespace: string;
+  key: string;
+  message: string;
+  referenceLanguage?: string;
+  /** Placeholder check only: the variables the reference string expects. */
+  expected?: readonly string[];
+  /** Placeholder check only: the variables the translated string actually uses. */
+  actual?: readonly string[];
+  /** Placeholder check only: variables present in the reference but missing here. */
+  missing?: readonly string[];
+  /** Placeholder check only: variables used here but absent from the reference. */
+  extra?: readonly string[];
+}
+
+/** The result of `i18next.validateResources()` or a `validation` event. */
+export interface ResourceValidationReport {
+  ok: boolean;
+  languages: string[];
+  namespaces: string[];
+  referenceLanguage: string;
+  checkedKeys: number;
+  issues: ResourceValidationIssue[];
+  summary: {
+    total: number;
+    byType: Record<string, number>;
+    missingByLanguage: Record<string, number>;
+  };
+}
+
 export interface InitOptions<T = object> extends PluginOptions<T> {
   /**
    * Logs info level to console output. Helps finding issues with loading not working.
@@ -694,6 +752,13 @@ export interface InitOptions<T = object> extends PluginOptions<T> {
    * @default undefined
    */
   react?: ReactOptions;
+
+  /**
+   * Opt-in resource validation. Falsy disables validation and its traversal cost entirely.
+   * Checks placeholder parity, missing translations and keys absent from the reference language.
+   * @default false
+   */
+  validation?: false | ValidationOptions;
 
   /**
    * Triggers resource loading in init function inside a setTimeout (default async behaviour).
